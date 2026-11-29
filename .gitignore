@@ -223,3 +223,6 @@ __marimo__/
 /output/
 /pcap/
 *.pcapng
+
+# experiment outputs
+results/
