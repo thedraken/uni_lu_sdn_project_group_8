@@ -29,6 +29,7 @@ ROGUE_PRIORITY = 60000
 
 RESULTS_DIR = os.environ.get("REDIRECT_RESULTS", "results/redirect")
 
+# Set in run, via global parameter
 _LOG = None
 
 
@@ -93,6 +94,7 @@ _PRIO_RE = re.compile(r"priority=(\d+)")
 
 #Return forwarding flows in the switch that ONOS did not install
 def audit_switch(switch):
+    #TODO Dead parameter, do we need it?
     known = onos_cookies(of_id(switch))
     dump = switch.cmd(f"ovs-ofctl -O OpenFlow13 dump-flows {switch.name}")
     found = []
@@ -122,6 +124,8 @@ def file_has_lines(path):
 
 
 #Build the same topology as main.py, but without the CLI
+# TODO there are parameters now so you can do the same, check
+# sdn_topology_setup.create_topology with parameter start_cli=false
 def build_net():
     net = Mininet(switch=OVSSwitch, build=False)
     c0 = net.addController("c0", controller=RemoteController,
@@ -283,6 +287,7 @@ def run(attack=True):
             try:
                 p.terminate()
             except Exception:
+                #TODO Why would we ignore the exception here?
                 pass
         if net is not None:
             net.stop()
