@@ -8,5 +8,6 @@ dependencies = [
     "mininet>=2.3.0.dev6",
     "pandas",
     "matplotlib",
-    "scapy"
+    "scapy",
+    "numpy"
 ]

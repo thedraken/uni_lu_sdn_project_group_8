@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """
-Builds the report graphs from the run folders in results/mesh and results/linear.
+Builds the report graphs from the run folders in results/mesh and
+results/linear for the packet-dropping attacks (greyhole, blackhole, random)
+and the baseline.
 Usage: python3 plot_results.py   (writes PNGs into results/graphs/)
 """
 import re
@@ -13,7 +15,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent / "results"
 OUT = ROOT / "graphs"
 TESTS = ["baseline", "greyhole", "blackhole", "random"]
 TITLES = {"baseline": "Baseline (no attack)",
@@ -183,7 +185,7 @@ def topology_comparison():
 
 def summary_table():
     print(
-        "test, configured, measured loss at detection, detection s, ping loss linear, ping loss mesh")
+        "test, measured loss at detection, detection s, ping loss linear, ping loss mesh")
     for t in TESTS:
         d = run_dir("linear", t)
         start, _ = window(d)
