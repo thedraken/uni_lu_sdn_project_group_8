@@ -2,7 +2,7 @@
 
 import sys
 
-from sdn_setup.redirect_scenario import run_redirect_scenario
+from attacks.redirect_scenario import run_redirect_scenario
 
 if __name__ == "__main__":
     #Pass "baseline" to run the same timeline with no attack
