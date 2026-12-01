@@ -6,7 +6,11 @@ Usage: python3 compare_runs.py results/batch_<timestamp>
 
 For every run it extracts the ping loss, whether and when the monitor detected and
 isolated the switch, and how many alerts were raised before the attack started
-(false alarms). It then writes into <batch>/comparison/:
+(false alarms). Only alerts of the suite's own type count (DROP for the packet-dropping
+tests, BABBLING_DATA for the Babbling tests). Detection and isolation are judged on the
+target switch; false alarms are alerts of that type on any switch, in a baseline or
+before the attack starts. Isolation is the DeviceAdmin message "was isolated on ports".
+It then writes into <batch>/comparison/:
   runs.csv       one row per run
   stats.csv      mean, standard deviation, min and max per test
   comparison.png ping loss and detection time of every run, per test
@@ -31,10 +35,12 @@ BLUE, ORANGE = "#2a78d6", "#eb6834"
 
 START_EVENTS = ("ATTACK_START", "BASELINE_START", "PROBE_START")
 STOP_EVENTS = ("ATTACK_STOP", "BASELINE_STOP", "PROBE_STOP")
-DETECT_RE = re.compile(r"ANOMALY (DROP|BABBLING_DATA)")
+# The anomaly type of each suite; alerts of the other detector are not counted
+ANOMALY_TYPE = {"drop": "DROP", "babbling": "BABBLING_DATA"}
 DROP_LOSS_RE = re.compile(r"ANOMALY DROP .* loss=([\d.]+)%")
-ISOLATE_RE = re.compile(
-    r"\| Isolated |was isolated on ports|BABBLING_ISOLATION_REQUESTED")
+# DeviceAdmin logs this after the neighbouring ports were set to disabled.
+# BABBLING_ISOLATION_REQUESTED is only the monitor's own note and is not used.
+ISOLATE_RE = re.compile(r"Switch (of:[0-9a-f]{16}) was isolated on ports")
 
 METRICS = ["ping_loss_pct", "detected", "detect_s", "isolated", "isolate_s",
            "loss_at_detection_pct", "false_alarms"]
@@ -46,6 +52,16 @@ def to_ts(ts):
     if "+" not in ts[10:] and not ts.endswith("Z"):
         ts += "+00:00"
     return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+
+
+def target_device(info):
+    """ONOS id of the --target switch, or None. Numbering as in sdn_topology_setup.py:
+    s0 is of:000000000000000a, sN is N."""
+    m = re.search(r"--target s(\d+)", info.get("args", ""))
+    if not m:
+        return None
+    n = int(m.group(1))
+    return f"of:{10 if n == 0 else (n if n < 10 else n + 1):016x}"
 
 
 def read_info(d):
@@ -103,20 +119,29 @@ def setup_run(d):
            "status": info.get("status"), "ping_loss_pct": ping_loss(d),
            "directory": str(d)}
     is_baseline = "baseline" in (row["test"] or "")
+    kind = ANOMALY_TYPE.get(info.get("suite"))
+    anomaly_re = (re.compile(rf"ANOMALY {kind} (of:[0-9a-f]{{16}})")
+                  if kind else None)
+    # Detection and isolation are judged on the target switch; a baseline has none
+    target = None if is_baseline else target_device(info)
     detect_t = isolate_t = loss = None
     false_alarms = 0
     for t, line in monitor_events(d):
-        if DETECT_RE.search(line):
-            # Any alert in a baseline, or before the attack starts, is a false alarm
+        alert = anomaly_re.search(line) if anomaly_re else None
+        if alert:
             if is_baseline or start is None or t < start:
+                # False alarm: an alert of this type on any switch, in a
+                # baseline or before the attack starts
                 false_alarms += 1
-                continue
-            if detect_t is None:
+            elif detect_t is None and (target is None
+                                       or alert.group(1) == target):
                 detect_t = t
                 m = DROP_LOSS_RE.search(line)
                 loss = float(m.group(1)) if m else None
-        if ISOLATE_RE.search(
-                line) and isolate_t is None and start is not None and t >= start:
+            continue
+        iso = ISOLATE_RE.search(line)
+        if (iso and isolate_t is None and start is not None and t >= start
+                and (target is None or iso.group(1) == target)):
             isolate_t = t
     row["detected"] = detect_t is not None
     row["detect_s"] = detect_t - start if detect_t else None

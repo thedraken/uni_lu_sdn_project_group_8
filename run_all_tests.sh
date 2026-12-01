@@ -9,6 +9,7 @@
 #   bash run_all_tests.sh -n 5               # every suite 5 times
 #   bash run_all_tests.sh -n 3 -s drop -t linear
 #   bash run_all_tests.sh --dry-run -n 2     # only print what would run
+#   REPO_DIR=~/group8_final bash run_all_tests.sh -s java   # the Java tests need the repository checkout
 #
 # Each repetition runs the whole list before the next one starts, so slow drift in the
 # VM (disk, memory, ONOS) is spread over all tests instead of hitting one test's runs.
@@ -29,10 +30,12 @@ cd "$(dirname "$0")" || exit 1
 # Test definitions. Adjust the topology arguments here to match the report's setup.
 ############################################################################################
 
-# Topologies for the packet-dropping tests: name -> setup_script.sh arguments
+# Topologies for the packet-dropping tests: name -> setup_script.sh arguments.
+# linear keeps its hosts on s0 and s2 only (the validated configuration), so the ping h0 -> h9 crosses s1.
+# mesh keeps hosts on every switch, so that ping stays on s0 and never crosses the attacked s1.
 declare -A TOPOLOGY_ARGS=(
     [mesh]="--topology_type mesh --switches 3 --hosts 10 --target s1 --ping_src h0 --ping_dst h9"
-    [linear]="--topology_type linear --switches 3 --hosts 10 --target s1 --ping_src h0 --ping_dst h9"
+    [linear]="--topology_type linear --switches 3 --hosts 10 --host_switches s0,s2 --target s1 --ping_src h0 --ping_dst h9"
 )
 TOPOLOGY_ORDER=(mesh linear)
 
@@ -72,6 +75,8 @@ Usage: bash $(basename "$0") [options]
   -w, --wait SECONDS    Pause between tests (default 10)
       --dry-run         Print the commands without running them
   -h, --help            Show this help
+Environment:
+  REPO_DIR              Repository checkout that contains java/tests (absolute path, default: the current directory)
 EOF
 }
 
@@ -81,11 +86,13 @@ TOPOLOGIES="$(IFS=,; echo "${TOPOLOGY_ORDER[*]}")"
 DROP_PCAP=false
 WAIT=10
 DRY_RUN=false
+SUITES_EXPLICIT=false
+JAVA_SKIPPED=false
 
 while [ $# -gt 0 ]; do
     case "$1" in
         -n|--runs) RUNS="$2"; shift 2 ;;
-        -s|--suites) SUITES="$2"; shift 2 ;;
+        -s|--suites) SUITES="$2"; SUITES_EXPLICIT=true; shift 2 ;;
         -t|--topologies) TOPOLOGIES="$2"; shift 2 ;;
         -p|--drop-pcap) DROP_PCAP=true; shift ;;
         -w|--wait) WAIT="$2"; shift 2 ;;
@@ -132,7 +139,7 @@ record() {
     # run suite topology test status seconds directory
     [ "$DRY_RUN" = "true" ] && return
     printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$@" >> "$SUMMARY"
-    if [ "$5" != "ok" ]; then
+    if [ "$5" != "ok" ] && [ "$5" != "skipped" ]; then
         TOTAL_FAILED=$((TOTAL_FAILED + 1))
     fi
 }
@@ -257,17 +264,30 @@ run_java() {
     echo "=================================================================="
     echo "Java tests (once per batch)"
     echo "=================================================================="
-    if [ ! -f java/tests/run_babbling_test.sh ]; then
-        echo "Skipped: java/tests is not here (run from the repository root to include it)"
-        [ "$DRY_RUN" != "true" ] && record "-" "java" "-" "java" "skipped" "0" "-"
+    # The Java sources are in the repository, not in ~/group_8: REPO_DIR points to the checkout (absolute path)
+    local tests="${REPO_DIR:-.}/java/tests/run_babbling_test.sh"
+    if [ ! -f "$tests" ]; then
+        if [ "$SUITES_EXPLICIT" = "true" ]; then
+            # The suites were chosen with -s, so not running the Java tests is a failure
+            echo "ERROR: $tests not found, no Java tests were run (set REPO_DIR to the repository checkout)" >&2
+            if [ "$DRY_RUN" = "true" ]; then
+                TOTAL_FAILED=$((TOTAL_FAILED + 1))
+            else
+                record "-" "java" "-" "java" "no_tests" "0" "-"
+            fi
+        else
+            echo "SKIPPED: $tests not found (set REPO_DIR to the repository checkout to run the Java tests)"
+            JAVA_SKIPPED=true
+            [ "$DRY_RUN" != "true" ] && record "-" "java" "-" "java" "skipped" "0" "-"
+        fi
         return
     fi
     if [ "$DRY_RUN" = "true" ]; then
-        echo "  bash java/tests/run_babbling_test.sh"
+        echo "  bash $tests"
         return
     fi
     local started=$SECONDS
-    bash java/tests/run_babbling_test.sh 2>&1 | tee "$BATCH_DIR/java_tests.log"
+    bash "$tests" 2>&1 | tee "$BATCH_DIR/java_tests.log"
     local status=${PIPESTATUS[0]}
     local result="ok"
     [ "$status" -ne 0 ] && result="failed($status)"
@@ -309,7 +329,7 @@ for run in $(seq 1 "$RUNS"); do
 done
 
 if [ "$DRY_RUN" = "true" ]; then
-    exit 0
+    exit $((TOTAL_FAILED > 0))
 fi
 
 #Leave ONOS stopped so nothing keeps running in the background
@@ -321,6 +341,10 @@ echo "=================================================================="
 echo "Summary ($SUMMARY)"
 echo "=================================================================="
 column -t -s $'\t' "$SUMMARY" 2>/dev/null || cat "$SUMMARY"
+if [ "$JAVA_SKIPPED" = "true" ]; then
+    echo
+    echo "NOTE: the Java tests were SKIPPED because java/tests was not found; set REPO_DIR to the repository checkout to run them."
+fi
 
 if [ -x .venv/bin/python ] && [ -f compare_runs.py ]; then
     echo
