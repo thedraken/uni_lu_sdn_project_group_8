@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
-import base64
 import json
+import base64
 import os
 import re
 import time
@@ -76,7 +76,8 @@ def onos_cookies(device_id):
     cookies = set()
     try:
         data = onos_get("/onos/v1/flows/" + device_id)
-    except (urllib.error.URLError, ValueError, OSError):
+    except (urllib.error.URLError, ValueError, OSError) as e:
+        log(f"onos_cookies {device_id} failed: {e}")
         return cookies
     for flow in data.get("flows", []):
         try:
@@ -91,7 +92,9 @@ _OUTPUT_RE = re.compile(r"actions=.*output:")
 _PRIO_RE = re.compile(r"priority=(\d+)")
 
 
-#Return forwarding flows in the switch that ONOS did not install
+#Return forwarding flows in the switch that ONOS did not install.
+#When ONOS flows are available we compare against them; the cookie=0 /
+#high-priority signature is kept as a fallback if ONOS cannot be reached.
 def audit_switch(switch):
     known = onos_cookies(of_id(switch))
     dump = switch.cmd(f"ovs-ofctl -O OpenFlow13 dump-flows {switch.name}")
@@ -107,18 +110,25 @@ def audit_switch(switch):
         prio = int(pm.group(1)) if pm else 0
         if prio <= 0:
             continue
-        if cookie != 0 and prio < 1000:
+        #Skip only if ONOS installed this flow and it is a normal low-priority rule
+        if known and cookie in known and prio < 1000:
+            continue
+        if not known and cookie != 0 and prio < 1000:
             continue
         found.append(line)
     return found
 
 
-def file_has_lines(path):
+#The probe only fires on a real captured ICMP packet, not on tcpdump's banner
+def probe_hit(path):
     try:
         with open(path) as fh:
-            return any(line.strip() for line in fh)
+            for line in fh:
+                if "ICMP" in line or "icmp" in line:
+                    return True
     except OSError:
         return False
+    return False
 
 
 #Build the same topology as main.py, but without the CLI
@@ -155,6 +165,10 @@ def run(attack=True):
     metrics = {"mode": "attack" if attack else "baseline"}
     procs = []
     net = None
+    comp = None
+    neighbours = []
+    isolated = False
+    links_restored = False
     try:
         net, hosts, switches = build_net()
 
@@ -184,15 +198,16 @@ def run(attack=True):
         wrong_log = os.path.join(RESULTS_DIR, "wrong_host_tcpdump.log")
         intended_log = os.path.join(RESULTS_DIR, "intended_host_tcpdump.log")
 
+        #stderr goes to /dev/null so tcpdump's banner never reaches the log
         procs.append(sender.popen(
             f"ping -i {PING_INTERVAL} -D {intended.IP()} > {ping_log} 2>&1",
             shell=True))
         procs.append(wrong.popen(
             f"tcpdump -i {wrong.name}-eth0 -n -tt -l icmp and host "
-            f"{intended.IP()} > {wrong_log} 2>&1", shell=True))
+            f"{intended.IP()} > {wrong_log} 2>/dev/null", shell=True))
         procs.append(intended.popen(
             f"tcpdump -i {intended.name}-eth0 -n -tt -l icmp and host "
-            f"{intended.IP()} > {intended_log} 2>&1", shell=True))
+            f"{intended.IP()} > {intended_log} 2>/dev/null", shell=True))
 
         log(f"Normal traffic for {NORMAL_SECONDS}s")
         time.sleep(NORMAL_SECONDS)
@@ -205,7 +220,6 @@ def run(attack=True):
         t_probe = None
         t_isolate = None
         detected_switch = None
-        isolated = False
 
         if attack:
             attack_start = _now()
@@ -226,7 +240,7 @@ def run(attack=True):
                         detected_switch = of_id(s)
                         log(f"DETECT flow audit: unknown flow on {s.name} -> {sus[0]}")
                 #Method 2: probe, did the wrong host get the victim's traffic
-                if t_probe is None and file_has_lines(wrong_log):
+                if t_probe is None and probe_hit(wrong_log):
                     t_probe = _now()
                     if detected_switch is None:
                         detected_switch = of_id(comp)
@@ -234,26 +248,31 @@ def run(attack=True):
 
                 first = min([t for t in (t_audit, t_probe) if t], default=None)
                 if first and not isolated:
-                    open(os.path.join(RESULTS_DIR, "compromised_flows.txt"), "w").write(comp.cmd(f"ovs-ofctl -O OpenFlow13 dump-flows {comp.name}"))
                     log(f"ISOLATE {comp.name}: disabling neighbour links")
                     for nb in neighbours:
                         net.configLinkStatus(comp.name, nb.name, "down")
                     t_isolate = _now()
                     isolated = True
+                    open(os.path.join(RESULTS_DIR, "compromised_flows.txt"), "w").write(
+                        comp.cmd(f"ovs-ofctl -O OpenFlow13 dump-flows {comp.name}"))
 
             time.sleep(1)
             tick += 1
 
+        #Mitigation step 2: remove the rogue rule (attack mode only)
         t_restore = None
         if attack:
             log(f"Attacker removed; flow restoration on {comp.name}")
             comp.cmd(f'ovs-ofctl -O OpenFlow13 del-flows {comp.name} '
                      f'"ip,nw_dst={intended.IP()}"')
-            if isolated:
-                log(f"Reinstating {comp.name}")
-                for nb in neighbours:
-                    net.configLinkStatus(comp.name, nb.name, "up")
             t_restore = _now()
+
+        #Always put the links back, in any mode, before measuring recovery
+        if isolated:
+            log(f"Reinstating {comp.name}")
+            for nb in neighbours:
+                net.configLinkStatus(comp.name, nb.name, "up")
+            links_restored = True
 
         log("Recovery pingAll")
         time.sleep(POST_SECONDS)
@@ -263,6 +282,11 @@ def run(attack=True):
         metrics["recovery_loss_pct"] = rec_loss
         log(f"Recovery loss {rec_loss:.1f}%")
 
+        #Flow table after recovery, to confirm the rogue rule is gone
+        open(os.path.join(RESULTS_DIR, "recovered_flows.txt"), "w").write(
+            comp.cmd(f"ovs-ofctl -O OpenFlow13 dump-flows {comp.name}"))
+
+        metrics["detected"] = (t_audit is not None) or (t_probe is not None)
         if attack and attack_start:
             first = min([t for t in (t_audit, t_probe) if t], default=None)
             metrics["detect_time_s"] = (first - attack_start) if first else None
@@ -273,7 +297,6 @@ def run(attack=True):
             metrics["isolate_time_s"] = (t_isolate - first) if (t_isolate and first) else None
             metrics["recovery_time_s"] = (t_recovered - t_restore) if t_restore else None
 
-        metrics["detected"] = (t_audit is not None) or (t_probe is not None)
         log("Metrics: " + json.dumps(metrics))
         _write_metrics(metrics)
         return metrics
@@ -282,8 +305,15 @@ def run(attack=True):
         for p in procs:
             try:
                 p.terminate()
-            except Exception:
-                pass
+            except Exception as e:
+                log(f"proc cleanup failed: {e}")
+        #Safety net: never leave a link disabled
+        if net is not None and comp is not None and isolated and not links_restored:
+            for nb in neighbours:
+                try:
+                    net.configLinkStatus(comp.name, nb.name, "up")
+                except Exception as e:
+                    log(f"link restore failed: {e}")
         if net is not None:
             net.stop()
         if _LOG:
