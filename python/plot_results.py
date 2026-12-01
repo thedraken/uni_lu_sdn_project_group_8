@@ -3,9 +3,12 @@
 Builds the report graphs from the run folders in results/mesh and
 results/linear for the packet-dropping attacks (greyhole, blackhole, random)
 and the baseline.
-Usage: python3 plot_results.py   (writes PNGs into results/graphs/)
+Usage: python3 plot_results.py [results_dir]   (writes PNGs into <results_dir>/graphs/)
+results_dir defaults to results/, and can be one repetition of run_all_tests.sh,
+e.g. results/batch_<timestamp>/run_1
 """
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -15,7 +18,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent.parent / "results"
+ROOT = (Path(sys.argv[1]).resolve() if len(sys.argv) > 1
+        else Path(__file__).resolve().parent.parent / "results")
 OUT = ROOT / "graphs"
 TESTS = ["baseline", "greyhole", "blackhole", "random"]
 TITLES = {"baseline": "Baseline (no attack)",

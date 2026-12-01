@@ -208,6 +208,62 @@ bash java/tests/run_babbling_test.sh
 
 #TODO Tushar
 
+## Running All Tests
+
+`run_all_tests.sh` runs every scenario one after the other: baseline, greyhole, blackhole and random on the mesh and
+linear topologies, the Babbling baseline and probe, and the redirect experiment. The Java tests are also run once when
+they can be found (see `REPO_DIR` below). With `-n` the whole list is repeated, so the runs can be compared.
+
+From `~/group_8`:
+
+```bash
+bash run_all_tests.sh -n 5                 # every scenario, 5 times
+bash run_all_tests.sh -n 3 -s drop -t mesh # only the packet-dropping tests on the mesh
+bash run_all_tests.sh --dry-run -n 2       # print the commands only
+```
+
+| Option               | Default | Purpose                                                 |
+|----------------------|---------|---------------------------------------------------------|
+| `-n`, `--runs`       | `1`     | How many times to repeat the whole list                 |
+| `-s`, `--suites`     | all     | Comma separated: `drop`, `babbling`, `redirect`, `java` |
+| `-t`, `--topologies` | all     | Topologies for the drop suite: `mesh`, `linear`         |
+| `-p`, `--drop-pcap`  | off     | Delete each capture after its run to save disk space    |
+| `-w`, `--wait`       | `10`    | Seconds to pause between tests                          |
+
+The topology and attack arguments for each test are defined at the top of the script. Each test restarts ONOS through
+`setup_script.sh`, so the runs do not affect each other. Expect about 2 to 3 minutes per test. A failed test is recorded
+and the batch continues; Ctrl+C stops after the current test.
+
+When the batch ends, also after Ctrl+C, it removes the ONOS container and runs `sudo mn -c`, so nothing is left
+running; `mn -c` also deletes leftover Mininet state and `/tmp/*.log` files. The batch does not test manual
+reinstatement: every run ends with the isolated switch still isolated, and the network is then stopped.
+Reinstatement is described in the scenario sections above.
+
+The Java sources are in the repository, not in `~/group_8`. Set `REPO_DIR` to the checkout (absolute path), for example
+`REPO_DIR=~/group8_final bash run_all_tests.sh -s java` (the default is the script's own folder). If the tests cannot be
+found, a general batch skips them and says so (`skipped` in `summary.tsv` and a note at the end). If `-s` names the
+`java` suite, the run fails (`no_tests`) instead of reporting success.
+
+Everything goes into `results/batch_<timestamp>/`:
+
+- `run_<k>/<topology>/<timestamp>_<test>/` — the usual run logs, plus `console.log` and `run_info.txt`
+- `run_<k>/redirect/` — the redirect experiment results
+- `summary.tsv` — status and duration of every test
+- `comparison/` — written by `compare_runs.py`: `runs.csv` (one row per run), `stats.csv` (mean, standard deviation,
+  min and max per test) and `comparison.png` (ping loss and detection time of every run)
+
+`compare_runs.py` runs automatically at the end, and can be rerun with
+`.venv/bin/python compare_runs.py results/batch_<timestamp>`. A single repetition can be plotted with
+`.venv/bin/python plot_results.py results/batch_<timestamp>/run_1`.
+
+The statistics use only the monitor alerts of the suite's own type: `DROP` for the packet-dropping tests and
+`BABBLING_DATA` for the Babbling tests. *Detection* is the first such alert for the target switch after the attack
+starts. *Isolation* is the first `Switch ... was isolated on ports` message of `DeviceAdmin` for the target switch; it is
+logged after the neighbouring ports were set to disabled, so it is used instead of `BABBLING_ISOLATION_REQUESTED`, which
+is only the monitor's own note that it asked for isolation. *False alarms* are alerts of that type on any switch during
+a baseline or before the attack starts. For the redirect experiment the values come from its `metrics.csv` (`ping loss`
+is its recovery loss, and `isolated` repeats `detected`).
+
 ## Key Scripts
 
 | File                                     | Purpose                                                                                |
@@ -216,6 +272,8 @@ bash java/tests/run_babbling_test.sh
 | `copy_to_vm.sh`                          | Copies the project files into the VM                                                   |
 | `setup_vm.sh`                            | If already inside the VM, creates the directory and copies the needed files into there |
 | `setup_script.sh`                        | Starts ONOS and the SDN environment                                                    |
+| `run_all_tests.sh`                       | Runs every scenario in sequence, optionally repeated, into one batch directory         |
+| `python/compare_runs.py`                 | Compares the repeated runs of a batch: per-run CSV, statistics and graph               |
 | `python/main.py`                         | Launches the topology, traffic tests and attacks                                       |
 | `python/sdn_setup/sdn_topology_setup.py` | Defines the network topology and tests                                                 |
 | `python/attacks/babbling_probe.py`       | Probe traffic on the two links of s0 (Babbling Switch scenario)                        |
