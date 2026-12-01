@@ -208,6 +208,44 @@ bash java/tests/run_babbling_test.sh
 
 #TODO Tushar
 
+## Running All Tests
+
+`run_all_tests.sh` runs every scenario one after the other: baseline, greyhole, blackhole and random on the mesh and
+linear topologies, the Babbling baseline and probe, and the redirect experiment. The Java tests are also run once when
+the script is run from the repository root. With `-n` the whole list is repeated, so the runs can be compared.
+
+From `~/group_8`:
+
+```bash
+bash run_all_tests.sh -n 5                 # every scenario, 5 times
+bash run_all_tests.sh -n 3 -s drop -t mesh # only the packet-dropping tests on the mesh
+bash run_all_tests.sh --dry-run -n 2       # print the commands only
+```
+
+| Option               | Default | Purpose                                                 |
+|----------------------|---------|---------------------------------------------------------|
+| `-n`, `--runs`       | `1`     | How many times to repeat the whole list                 |
+| `-s`, `--suites`     | all     | Comma separated: `drop`, `babbling`, `redirect`, `java` |
+| `-t`, `--topologies` | all     | Topologies for the drop suite: `mesh`, `linear`         |
+| `-p`, `--drop-pcap`  | off     | Delete each capture after its run to save disk space    |
+| `-w`, `--wait`       | `10`    | Seconds to pause between tests                          |
+
+The topology and attack arguments for each test are defined at the top of the script. Each test restarts ONOS through
+`setup_script.sh`, so the runs do not affect each other. Expect about 2 to 3 minutes per test. A failed test is recorded
+and the batch continues; Ctrl+C stops after the current test.
+
+Everything goes into `results/batch_<timestamp>/`:
+
+- `run_<k>/<topology>/<timestamp>_<test>/` — the usual run logs, plus `console.log` and `run_info.txt`
+- `run_<k>/redirect/` — the redirect experiment results
+- `summary.tsv` — status and duration of every test
+- `comparison/` — written by `compare_runs.py`: `runs.csv` (one row per run), `stats.csv` (mean, standard deviation,
+  min and max per test) and `comparison.png` (ping loss and detection time of every run)
+
+`compare_runs.py` runs automatically at the end, and can be rerun with
+`.venv/bin/python compare_runs.py results/batch_<timestamp>`. A single repetition can be plotted with
+`.venv/bin/python plot_results.py results/batch_<timestamp>/run_1`.
+
 ## Key Scripts
 
 | File                                     | Purpose                                                                                |
@@ -216,6 +254,8 @@ bash java/tests/run_babbling_test.sh
 | `copy_to_vm.sh`                          | Copies the project files into the VM                                                   |
 | `setup_vm.sh`                            | If already inside the VM, creates the directory and copies the needed files into there |
 | `setup_script.sh`                        | Starts ONOS and the SDN environment                                                    |
+| `run_all_tests.sh`                       | Runs every scenario in sequence, optionally repeated, into one batch directory         |
+| `python/compare_runs.py`                 | Compares the repeated runs of a batch: per-run CSV, statistics and graph               |
 | `python/main.py`                         | Launches the topology, traffic tests and attacks                                       |
 | `python/sdn_setup/sdn_topology_setup.py` | Defines the network topology and tests                                                 |
 | `python/attacks/babbling_probe.py`       | Probe traffic on the two links of s0 (Babbling Switch scenario)                        |
