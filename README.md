@@ -80,7 +80,9 @@ Automatic isolation of a switch detected dropping packets is enabled by default.
 AUTO_ISOLATE=false bash setup_script.sh
 ```
 
-## Running an Attack
+## Attacks
+
+### Switch that drops packets scenario
 
 The packet-dropping attacks (`blackhole`, `greyhole` and `random`) emulate a compromised switch that drops transit
 packets. Loss is applied with `tc netem` on the target switch's ports towards other switches, so ONOS cannot see or
@@ -136,7 +138,7 @@ curl -u onos:rocks -X POST -H "Content-Type: application/json" \
 
 `switch/isolate` takes the same body to isolate a switch manually.
 
-## Babbling Switch Scenario
+### Babbling Switch Scenario
 
 A babbling switch generates excessive traffic. The monitor detects this behaviour using OpenFlow port statistics collected by ONOS approximately every five seconds.
 
@@ -144,7 +146,7 @@ The detection metric is `excessRate = max(0, (TX - RX) / elapsedSeconds)`, where
 
 If automatic isolation is enabled, the monitor disables the neighbouring ports connected to the authorised target switch. Reinstatement is performed manually through the REST API.
 
-### Configuration
+#### Configuration
 
 | Environment variable | Default | Purpose |
 |---|---|---|
@@ -156,7 +158,7 @@ If automatic isolation is enabled, the monitor disables the neighbouring ports c
 
 The target device setting restricts automatic isolation, not detection.
 
-### Running the Scenario
+#### Running the Scenario
 
 The scenario uses a mesh of three switches and ten hosts attached to `s1` and `s2`. The target switch is `s0` (`of:000000000000000a`), with no directly attached hosts.
 
@@ -178,7 +180,7 @@ AUTO_ISOLATE=false AUTO_ISOLATE_BABBLING=true BABBLING_TARGET_DEVICE=of:00000000
 
 The probe simulates excessive outgoing traffic rather than an actual compromised switch. `AUTO_ISOLATE=false` disables the existing packet-drop isolation mechanism so that only the Babbling detector performs automatic isolation.
 
-### Verification and Reinstatement
+#### Verification and Reinstatement
 
 While the Mininet CLI is open:
 
@@ -194,13 +196,17 @@ curl -u onos:rocks -X POST -H 'Content-Type: application/json' \
 
 Reinstatement is always manual. Do not restart the application while a switch is isolated.
 
-### Tests
+#### Tests
 
 Run the Java detection and integration tests from the repository root:
 
 ```bash
 bash java/tests/run_babbling_test.sh
 ```
+
+### Switch that redirects
+
+#TODO Tushar
 
 ## Key Scripts
 
