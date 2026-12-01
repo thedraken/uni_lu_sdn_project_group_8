@@ -311,3 +311,31 @@ UTC timestamped directory, `output/<YYYY-MM-DD_HH-MM-SS>/`, so earlier runs are 
 
 **Note:** PCAP files may become large during extended experiments. The capture stops when it reaches `PCAP_MAX_KB`
 (default 50000 KB); increase it for longer runs and ensure sufficient disk space is available.
+'MDEOF'
+
+## Redirection scenario (compromised switch redirects packets)
+
+Switch `s0` is made to forward packets intended for one host to a different host. The scenario then detects, isolates and recovers from it.
+
+### Requirements
+Same as the base project: Docker, ONOS 2.7.0, Mininet, Open vSwitch, TShark, and a Python 3 that can import Mininet. Build the monitor `.oar` with `./generate_monitor_oar.sh`, then stage the project into `~/group_8` with `./setup_vm.sh` (or `./copy_to_vm.sh`).
+
+### Running
+From `~/group_8`:
+
+    bash redirect_experiment.sh
+
+The script starts ONOS (openflow, ovsdb, drivers, fwd and the group monitor), then runs a baseline (no attack) and the redirect attack. It auto-detects the Python that has Mininet, stops on a real failure, and caps the capture size. The timeline matches the drop scenario: converge, 10 s normal traffic (continuous ping h0 to h3), 60 s attack, 15 s after. On detection it isolates s0, removes the rogue rule, and re-enables the links.
+
+### Expected results
+- Baseline: 0% packet loss, no detection raised.
+- Attack: detected about 2 s after it starts, s0 identified and isolated, and 0% loss again after the rogue rule is removed.
+
+### Outputs
+Under `results/redirect/baseline/` and `results/redirect/attack/`: `metrics.csv`, `events.log`, `ping_victim.log`, `wrong_host_tcpdump.log`, `compromised_flows.txt`, `recovered_flows.txt`, and `commit.txt` (the code commit). The capture is saved to `pcap/redirect_capture.pcap`. These result files are gitignored and are not committed.
+
+### Limitations
+- The sender, victim and wrong host are all on s0, so isolating s0 contains it but does not stop the on-switch redirect; removing the rogue rule restores delivery.
+- The path probe detects the redirect but does not by itself identify the responsible switch; the known target is used.
+- Detection and isolation use an external Python detector and Mininet link control, not the shared ONOS monitor and DeviceAdmin class.
+MDEOF
